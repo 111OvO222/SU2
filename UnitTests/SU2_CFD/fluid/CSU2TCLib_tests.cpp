@@ -551,3 +551,34 @@ TEST_CASE("CSU2TCLib GUPTA-YOS transport coefficients are finite without electro
   for (const auto& k : gas.GetThermalConductivities()) CHECK(std::isfinite(k));
   for (const auto& D : gas.GetDiffusionCoeff()) CHECK(std::isfinite(D));
 }
+
+TEST_CASE("CSU2TCLib GUPTA-YOS charge-neutral ion-electron transport at two temperatures", "[CSU2TCLib][NEMO]") {
+  auto config = MakeAir7Config("GUPTA-YOS");
+  CSU2TCLib gas(config.get(), 2, true);
+
+  /*--- Equal number densities of electrons and NO+ (1e20 m^-3). Reference viscosities in Pa s and diffusion
+   * ratios from Wright et al. (2005), Eqs. (4)-(6) and Table 6. Use Tve for electron screening, but the
+   * heavy temperature T for the NO+/NO+ collision energy. ---*/
+  const double n_over_Na = 1.e20 / 6.0221415e26;
+  std::vector<su2double> rhos = {5.4858e-4 * n_over_Na, 0., 0., 0., 0., 0., 30.0061 * n_over_Na};
+  const double T = 10000.;
+  gas.SetTDStateRhosTTv(rhos, T, T);
+  const auto D_eq = gas.GetDiffusionCoeff();
+  REQUIRE(D_eq[0] > 0.);
+  CHECK(D_eq[6] == Approx(D_eq[0]).epsilon(1e-6));
+  CHECK(gas.GetViscosity() == Approx(1.67235211e-6).epsilon(1e-4));
+
+  /*--- At fixed composition, D(T, Tve) / D(T, T) cancels the composition factor in the mixture rule. ---*/
+  struct State {
+    double Tve, viscosity, diffusion_ratio;
+  };
+  const State cases[] = {{5000., 1.72640442e-6, 0.143366222}, {20000., 1.60374664e-6, 6.39495907}};
+  for (const auto& s : cases) {
+    INFO("Tve = " << s.Tve);
+    gas.SetTDStateRhosTTv(rhos, T, s.Tve);
+    const auto& D = gas.GetDiffusionCoeff();
+    CHECK(gas.GetViscosity() == Approx(s.viscosity).epsilon(1e-4));
+    CHECK(D[0] / D_eq[0] == Approx(s.diffusion_ratio).epsilon(1e-4));
+    CHECK(D[6] / D_eq[6] == Approx(s.diffusion_ratio).epsilon(1e-4));
+  }
+}
